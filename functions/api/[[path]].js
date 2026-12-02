@@ -464,6 +464,15 @@ export async function onRequest(context) {
       const filename = parts[3];
       const base = url.searchParams.get('base') || '';
 
+      // 图片内容不可变（hash+文件名唯一），用边缘缓存挡住重复回源，
+      // 缓存 key 去掉 t/base，避免每个用户/每个 CDN 节点重复拉同一张图。
+      const cacheKey = new Request(`${url.origin}/api/dex/img/${hash}/${filename}`);
+      const imgCache = (typeof caches !== 'undefined' && caches.default) ? caches.default : null;
+      if (imgCache) {
+        const hit = await imgCache.match(cacheKey);
+        if (hit) return hit;
+      }
+
       const urls = [];
       // 优先走 uploads.mangadex.org（实测比 at-home 的 base CDN 更稳），
       // base 放后面备选；之前 base 在前且 15s 超时，图片会卡很久甚至被上游 429。
@@ -477,24 +486,39 @@ export async function onRequest(context) {
       urls.push(`https://mangadex.org/data/${hash}/${filename}`);
       urls.push(`https://mangadex.org/data-saver/${hash}/${filename}`);
 
-      for (const imgUrl of urls) {
-        try {
-          const r = await fetch(imgUrl, {
-            headers: { 'User-Agent': 'Mozilla/5.0 (Xingmanwu/1.0)', 'Referer': 'https://mangadex.org/' },
-            signal: AbortSignal.timeout(10000),
-          });
-          if (!r.ok) continue;
-          const blob = await r.blob();
-          if (blob.size > 100) {
-            return new Response(blob, {
-              headers: {
-                'Content-Type': r.headers.get('content-type') || 'image/jpeg',
-                'Cache-Control': 'public, max-age=3600',
-                ...cors,
-              },
+      // 关键：不要用 "Mozilla/..." UA。MangaDex 会对浏览器 UA 返回 302 edge challenge，
+      // 跟过去只会拿到 HTML，导致部分页面永远 404/空白；非浏览器 UA 才直接给图。
+      const UA = 'Xingmanwu/1.0 (Cloudflare Pages)';
+      const deadline = Date.now() + 20000;
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        for (const imgUrl of urls) {
+          if (Date.now() >= deadline) break;
+          try {
+            const r = await fetch(imgUrl, {
+              headers: { 'User-Agent': UA, 'Accept': 'image/*,*/*;q=0.8' },
+              redirect: 'manual', // 3xx 是 MangaDex 的 edge 挑战页，跟过去只会拿到 HTML，直接跳过
+              signal: AbortSignal.timeout(Math.min(8000, Math.max(1000, deadline - Date.now()))),
             });
-          }
-        } catch {}
+            if (!r.ok) continue;
+            const ct = r.headers.get('content-type') || 'image/jpeg';
+            if (!ct.startsWith('image/')) continue;
+            const blob = await r.blob();
+            if (blob.size > 100) {
+              const headers = {
+                'Content-Type': ct,
+                'Cache-Control': 'public, max-age=604800, immutable',
+                ...cors,
+              };
+              if (imgCache) {
+                try { context.waitUntil(imgCache.put(cacheKey, new Response(blob, { headers }))); } catch (e) {}
+              }
+              return new Response(blob, { headers });
+            }
+          } catch {}
+        }
+        // 404 有时是 MangaDex@Home 节点瞬时缺页，短暂等待后重试一轮
+        if (attempt === 0) await new Promise(r => setTimeout(r, 400));
       }
       return new Response(null, { status: 404 });
     }
