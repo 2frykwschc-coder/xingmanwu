@@ -276,7 +276,7 @@ function renderPage(){
       <div style=display:flex;align-items:center;justify-content:center;min-height:calc(100vh - 60px);padding:10px;position:relative>
         <div style=position:absolute;left:0;top:0;bottom:0;width:35%;z-index:10 onclick="prevPage()"></div>
         <img src="${imgUrl(pg)}" loading="eager" decoding="async"
-          onerror="var t=this;if(!t.dataset.r){t.dataset.r=1;this.style.opacity='0.4'}else{t.style.opacity='0.2'}"
+          onerror="pageImgError(this,${idx})"
           style=max-width:100%;max-height:calc(100vh - 80px);object-fit:contain;border-radius:4px;box-shadow:0 2px 20px rgba(0,0,0,.3)>
         <div onclick="nextPage()" style=position:absolute;right:0;top:0;bottom:0;width:35%;z-index:10></div>
         <div onclick="nextPage()" style=position:absolute;bottom:20px;left:50%;transform:translateX(-50%);z-index:10;
@@ -290,10 +290,36 @@ function renderPage(){
       <div class=reader-page style=text-align:center;padding:4px 0>
         <div style=color:var(--text-dim);font-size:11px;padding:4px>${i+1}/${total}</div>
         <img src="${imgUrl(pg)}" loading="lazy" decoding="async"
-          onerror="var t=this;if(!t.dataset.r){t.dataset.r=1;this.style.opacity='0.4'}else{t.style.opacity='0.2'}"
+          onerror="pageImgError(this,${i})"
           style=width:100%;max-width:800px;display:block;margin:0 auto;border-radius:4px>
       </div>`).join('');
     window.scrollTo({top:0});
+  }
+}
+
+// 图片失败：先自动重试一次（带 cache-bust），仍失败则显示可点击重试提示，
+// 避免读者只看到一块透明/空白，误以为漫画内容没有加载。
+function pageImgError(img, i){
+  const src=img.getAttribute('src')||'';
+  if(!img.dataset.retried){
+    img.dataset.retried='1';
+    img.src=src.replace(/&r=\d+/,'')+'&r='+Date.now();
+    return;
+  }
+  img.style.display='none';
+  const box=img.parentElement;
+  if(box&&!box.querySelector('.page-fail')){
+    const d=document.createElement('div');
+    d.className='page-fail';
+    d.style.cssText='padding:28px 16px;color:#ffb74d;font-size:14px;text-align:center;cursor:pointer;background:rgba(255,183,77,.08);border:1px dashed rgba(255,183,77,.4);border-radius:6px';
+    d.textContent='第'+(i+1)+'页加载失败，点击重试';
+    d.onclick=()=>{
+      img.dataset.retried='';
+      img.style.display='';
+      img.src=src.replace(/&r=\d+/,'')+'&r='+Date.now();
+      d.remove();
+    };
+    box.appendChild(d);
   }
 }
 

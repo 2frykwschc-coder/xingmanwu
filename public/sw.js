@@ -1,9 +1,9 @@
-const CACHE = 'afkg-v9';
+const CACHE = 'afkg-v10';
 const ASSETS = [
   '/',
   '/index.html',
   '/css/style.css?v=22',
-  '/js/app.js?v=33',
+  '/js/app.js?v=36',
   '/manifest.json'
 ];
 
